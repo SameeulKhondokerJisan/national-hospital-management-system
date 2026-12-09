@@ -1,8 +1,82 @@
 #include <stdio.h>
+#include <limits.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <math.h>
+
+
+/* ===================== INPUT HELPERS ===================== */
+/* Every read takes one whole line, so a wrong entry cannot leave text behind for the next prompt.
+   A line longer than the field is refused and asked for again, never cut short and saved.
+   Windows line endings (\r\n) are accepted. At the end of input (Ctrl+D, or a closed pipe)
+   the program exits instead of looping. */
+
+static void read_line(char *buf, size_t size) {
+    for (;;) {
+        if (!fgets(buf, (int)size, stdin)) {
+            printf("\n");
+            exit(EXIT_SUCCESS);
+        }
+        size_t len = strcspn(buf, "\n");
+        int too_long = 0;
+        if (buf[len] == '\n') {
+            buf[len] = '\0';
+        } else {
+            /* The buffer filled up: the line fits only if its end comes next. */
+            int c = getchar();
+            if (c == '\r') {
+                c = getchar();
+            }
+            if (c != '\n' && c != EOF) {
+                too_long = 1;
+                while ((c = getchar()) != '\n' && c != EOF) {
+                }
+            }
+        }
+        len = strlen(buf);
+        if (len > 0 && buf[len - 1] == '\r') {
+            buf[len - 1] = '\0';
+        }
+        if (!too_long) {
+            return;
+        }
+        printf("Too long (at most %lu characters). Try again: ", (unsigned long)(size - 1));
+    }
+}
+
+static void read_int(int *out) {
+    char buf[64];
+    for (;;) {
+        char *end;
+        read_line(buf, sizeof(buf));
+        errno = 0;
+        long v = strtol(buf, &end, 10);
+        while (*end == ' ' || *end == '\t') end++;
+        if (end != buf && *end == '\0' && errno == 0 && v >= INT_MIN && v <= INT_MAX) {
+            *out = (int)v;
+            return;
+        }
+        printf("Please enter a whole number: ");
+    }
+}
+
+static void read_float(float *out) {
+    char buf[64];
+    for (;;) {
+        char *end;
+        read_line(buf, sizeof(buf));
+        errno = 0;
+        float v = strtof(buf, &end);
+        while (*end == ' ' || *end == '\t') end++;
+        if (end != buf && *end == '\0' && errno == 0) {
+            *out = v;
+            return;
+        }
+        printf("Please enter a number: ");
+    }
+}
 
 /* =========================================================
    NATIONAL HOSPITAL & MEDICAL OPERATIONS MANAGEMENT SYSTEM
@@ -76,25 +150,33 @@ void logActivity(const char *msg) {
 
 /* ===================== AUTH ===================== */
 
-void initializeAdmin() {
+void initializeAdmin(void) {
     FILE *fp = fopen("hospital_users.dat", "rb");
     if (fp) { fclose(fp); return; }
 
     fp = fopen("hospital_users.dat", "wb");
+
+    if (!fp) {
+
+        perror("Cannot create hospital_users.dat");
+
+        exit(EXIT_FAILURE);
+
+    }
     User admin = {1, "admin", hashPassword("admin123")};
     fwrite(&admin, sizeof(User), 1, fp);
     fclose(fp);
 }
 
-int login() {
+int login(void) {
     char username[30], password[30];
     unsigned long hash;
     User u;
 
     printf("Username: ");
-    scanf("%s", username);
+    read_line(username, sizeof(username));
     printf("Password: ");
-    scanf("%s", password);
+    read_line(password, sizeof(password));
 
     hash = hashPassword(password);
 
@@ -116,23 +198,23 @@ int login() {
 
 /* ===================== PATIENT ===================== */
 
-void addPatient() {
+void addPatient(void) {
     FILE *fp = fopen("patients.dat", "ab");
     if (!fp) return;
 
     Patient p;
-    printf("Patient ID: "); scanf("%d", &p.id);
-    printf("Name: "); scanf(" %[^\n]", p.name);
-    printf("Age: "); scanf("%d", &p.age);
-    printf("Gender: "); scanf("%s", p.gender);
-    printf("Disease: "); scanf(" %[^\n]", p.disease);
+    printf("Patient ID: "); read_int(&p.id);
+    printf("Name: "); read_line(p.name, sizeof(p.name));
+    printf("Age: "); read_int(&p.age);
+    printf("Gender: "); read_line(p.gender, sizeof(p.gender));
+    printf("Disease: "); read_line(p.disease, sizeof(p.disease));
 
     fwrite(&p, sizeof(Patient), 1, fp);
     fclose(fp);
     logActivity("Patient added.");
 }
 
-void viewPatients() {
+void viewPatients(void) {
     FILE *fp = fopen("patients.dat", "rb");
     if (!fp) return;
 
@@ -147,22 +229,22 @@ void viewPatients() {
 
 /* ===================== DOCTOR ===================== */
 
-void addDoctor() {
+void addDoctor(void) {
     FILE *fp = fopen("doctors.dat", "ab");
     if (!fp) return;
 
     Doctor d;
-    printf("Doctor ID: "); scanf("%d", &d.id);
-    printf("Name: "); scanf(" %[^\n]", d.name);
-    printf("Specialization: "); scanf(" %[^\n]", d.specialization);
-    printf("Consultation Fee: "); scanf("%f", &d.consultation_fee);
+    printf("Doctor ID: "); read_int(&d.id);
+    printf("Name: "); read_line(d.name, sizeof(d.name));
+    printf("Specialization: "); read_line(d.specialization, sizeof(d.specialization));
+    printf("Consultation Fee: "); read_float(&d.consultation_fee);
 
     fwrite(&d, sizeof(Doctor), 1, fp);
     fclose(fp);
     logActivity("Doctor added.");
 }
 
-void viewDoctors() {
+void viewDoctors(void) {
     FILE *fp = fopen("doctors.dat", "rb");
     if (!fp) return;
 
@@ -177,15 +259,15 @@ void viewDoctors() {
 
 /* ===================== APPOINTMENT ===================== */
 
-void createAppointment() {
+void createAppointment(void) {
     FILE *fp = fopen("appointments.dat", "ab");
     if (!fp) return;
 
     Appointment a;
-    printf("Appointment ID: "); scanf("%d", &a.id);
-    printf("Patient ID: "); scanf("%d", &a.patient_id);
-    printf("Doctor ID: "); scanf("%d", &a.doctor_id);
-    printf("Date (DD/MM/YYYY): "); scanf("%s", a.date);
+    printf("Appointment ID: "); read_int(&a.id);
+    printf("Patient ID: "); read_int(&a.patient_id);
+    printf("Doctor ID: "); read_int(&a.doctor_id);
+    printf("Date (DD/MM/YYYY): "); read_line(a.date, sizeof(a.date));
 
     fwrite(&a, sizeof(Appointment), 1, fp);
     fclose(fp);
@@ -194,23 +276,23 @@ void createAppointment() {
 
 /* ===================== PHARMACY ===================== */
 
-void addMedicine() {
+void addMedicine(void) {
     FILE *fp = fopen("medicines.dat", "ab");
     if (!fp) return;
 
     Medicine m;
-    printf("Medicine ID: "); scanf("%d", &m.id);
-    printf("Medicine Name: "); scanf(" %[^\n]", m.medicine_name);
-    printf("Quantity: "); scanf("%d", &m.quantity);
-    printf("Price: "); scanf("%f", &m.price);
-    printf("Reorder Level: "); scanf("%d", &m.reorder_level);
+    printf("Medicine ID: "); read_int(&m.id);
+    printf("Medicine Name: "); read_line(m.medicine_name, sizeof(m.medicine_name));
+    printf("Quantity: "); read_int(&m.quantity);
+    printf("Price: "); read_float(&m.price);
+    printf("Reorder Level: "); read_int(&m.reorder_level);
 
     fwrite(&m, sizeof(Medicine), 1, fp);
     fclose(fp);
     logActivity("Medicine added.");
 }
 
-void viewMedicines() {
+void viewMedicines(void) {
     FILE *fp = fopen("medicines.dat", "rb");
     if (!fp) return;
 
@@ -228,20 +310,20 @@ void viewMedicines() {
 
 /* ===================== BILLING ===================== */
 
-void generateBill() {
+void generateBill(void) {
     FILE *fp = fopen("bills.dat", "ab");
     if (!fp) return;
 
     Bill b;
-    printf("Bill ID: "); scanf("%d", &b.id);
-    printf("Patient ID: "); scanf("%d", &b.patient_id);
-    printf("Treatment Cost: "); scanf("%f", &b.treatment_cost);
-    printf("Medicine Cost: "); scanf("%f", &b.medicine_cost);
+    printf("Bill ID: "); read_int(&b.id);
+    printf("Patient ID: "); read_int(&b.patient_id);
+    printf("Treatment Cost: "); read_float(&b.treatment_cost);
+    printf("Medicine Cost: "); read_float(&b.medicine_cost);
 
     b.total_bill = b.treatment_cost + b.medicine_cost;
 
     time_t now = time(NULL);
-    strcpy(b.timestamp, ctime(&now));
+    snprintf(b.timestamp, sizeof(b.timestamp), "%s", ctime(&now));
 
     fwrite(&b, sizeof(Bill), 1, fp);
     fclose(fp);
@@ -252,7 +334,7 @@ void generateBill() {
 
 /* ===================== ANALYTICS ===================== */
 
-void revenueAnalytics() {
+void revenueAnalytics(void) {
     FILE *fp = fopen("bills.dat", "rb");
     if (!fp) return;
 
@@ -292,7 +374,7 @@ void revenueAnalytics() {
 
 /* ===================== MAIN ===================== */
 
-int main() {
+int main(void) {
     initializeAdmin();
 
     printf("=== NATIONAL HOSPITAL MANAGEMENT SYSTEM ===\n");
@@ -313,7 +395,7 @@ int main() {
         printf("9.Revenue Analytics\n");
         printf("10.Exit\n");
         printf("Choice: ");
-        scanf("%d", &choice);
+        read_int(&choice);
 
         switch (choice) {
             case 1: addPatient(); break;
